@@ -1,0 +1,148 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function tokenIsAdmin() {
+      return request.auth.token.admin == true ||
+        request.auth.token.superadmin == true ||
+        (request.auth.token.role is string &&
+          (request.auth.token.role.lower() == "admin" ||
+            request.auth.token.role.lower() == "superadmin")) ||
+        (request.auth.token.roles is list &&
+          request.auth.token.roles.hasAny(["admin", "superadmin", "Admin", "Superadmin", "ADMIN", "SUPERADMIN"]));
+    }
+
+    function profileIsAdmin() {
+      return (
+        exists(/databases/$(database)/documents/jabatan_claims/$(request.auth.uid)) &&
+        (
+          (get(/databases/$(database)/documents/jabatan_claims/$(request.auth.uid)).data.role is string &&
+            (get(/databases/$(database)/documents/jabatan_claims/$(request.auth.uid)).data.role.lower() == "admin" ||
+              get(/databases/$(database)/documents/jabatan_claims/$(request.auth.uid)).data.role.lower() == "superadmin")) ||
+          (get(/databases/$(database)/documents/jabatan_claims/$(request.auth.uid)).data.roles is list &&
+            get(/databases/$(database)/documents/jabatan_claims/$(request.auth.uid)).data.roles.hasAny(["admin", "superadmin", "Admin", "Superadmin", "ADMIN", "SUPERADMIN"]))
+        )
+      ) || (
+        exists(/databases/$(database)/documents/jemaat/$(request.auth.uid)) &&
+        (
+          (get(/databases/$(database)/documents/jemaat/$(request.auth.uid)).data.role is string &&
+            (get(/databases/$(database)/documents/jemaat/$(request.auth.uid)).data.role.lower() == "admin" ||
+              get(/databases/$(database)/documents/jemaat/$(request.auth.uid)).data.role.lower() == "superadmin")) ||
+          (get(/databases/$(database)/documents/jemaat/$(request.auth.uid)).data.roles is list &&
+            get(/databases/$(database)/documents/jemaat/$(request.auth.uid)).data.roles.hasAny(["admin", "superadmin", "Admin", "Superadmin", "ADMIN", "SUPERADMIN"]))
+        )
+      );
+    }
+
+    function isAdmin() {
+      return signedIn() && (
+        tokenIsAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        profileIsAdmin()
+      );
+    }
+
+    function statusValue(data) {
+      return data.status_jemaat is string ? data.status_jemaat :
+        (data.status_aktif is string ? data.status_aktif :
+          (data.status is string ? data.status : ""));
+    }
+
+    function isInactiveStatus(value) {
+      return value is string && (
+        value.lower() == "dinonaktifkan" ||
+        value.lower() == "tidak aktif" ||
+        value.lower() == "nonaktif" ||
+        value.lower() == "non aktif" ||
+        value.lower() == "inactive" ||
+        value.lower() == "disabled"
+      );
+    }
+
+    function isLockedDoc(data) {
+      return isInactiveStatus(statusValue(data));
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).changedKeys();
+    }
+
+    function isOwner(data) {
+      return (
+        (data.uid is string && data.uid == request.auth.uid) ||
+        (data.user_uid is string && data.user_uid == request.auth.uid) ||
+        (data.auth_uid is string && data.auth_uid == request.auth.uid) ||
+        (data.email is string &&
+          request.auth.token.email is string &&
+          data.email.lower() == request.auth.token.email.lower())
+      );
+    }
+
+    function touchesAdminOnlyFields() {
+      return changedKeys().hasAny([
+        "jabatan",
+        "jabatan_nonstruktural",
+        "jabatan_struktural",
+        "jabatan_struktural_2",
+        "status",
+        "status_aktif",
+        "status_jemaat",
+        "status_keanggotaan",
+        "status_organisasi",
+        "status_dalam_organisasi",
+        "role",
+        "roles",
+        "uid",
+        "user_uid",
+        "auth_uid"
+      ]);
+    }
+
+    function adminReactivatingLockedDoc() {
+      return isLockedDoc(resource.data) &&
+        changedKeys().hasOnly(["status_aktif", "status_jemaat", "status", "updated_at"]) &&
+        !isLockedDoc(request.resource.data);
+    }
+
+    match /jemaat/{jemaatId} {
+      // Dokumen nonaktif hanya bisa dibaca admin.
+      allow get, list: if signedIn() && (!isLockedDoc(resource.data) || isAdmin());
+
+      allow create: if isAdmin();
+
+      // Admin:
+      // - bebas edit dokumen aktif
+      // - dokumen terkunci hanya boleh diubah statusnya untuk aktivasi kembali
+      // User biasa:
+      // - hanya dokumen aktif
+      // - tidak boleh menyentuh field admin-only
+      // - tidak boleh mengubah dokumen menjadi nonaktif
+      allow update: if (
+        isAdmin() && (!isLockedDoc(resource.data) || adminReactivatingLockedDoc())
+      ) || (
+        signedIn() &&
+        isOwner(resource.data) &&
+        isOwner(request.resource.data) &&
+        !isLockedDoc(resource.data) &&
+        !isLockedDoc(request.resource.data) &&
+        !touchesAdminOnlyFields()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Dukungan collectionGroup("kehadiran") untuk semua kedalaman path.
+    match /{path=**}/kehadiran/{kehadiranId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Default deny untuk koleksi lain (atur terpisah jika dibutuhkan).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
