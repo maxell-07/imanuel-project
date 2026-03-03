@@ -103,6 +103,9 @@ async function isRequestAdmin(idToken: string): Promise<boolean> {
 
   return false;
 }
+export async function GET() {
+  return NextResponse.json({ message: "API is alive" });
+}
 
 export async function POST(req: NextRequest) {
   try {

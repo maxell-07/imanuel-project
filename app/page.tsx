@@ -5,6 +5,7 @@ import { collectionGroup, onSnapshot, query, orderBy, getDoc } from "firebase/fi
 import type { Timestamp } from "firebase/firestore";
 // 1. Import mesin pembuat Excel
 import * as XLSX from 'xlsx';
+import { auth } from "./firebase"; // sementara untuk ambil token
 
 type WaktuValue = Timestamp | string | null | undefined;
 
@@ -222,6 +223,22 @@ export default function Home() {
               className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg text-sm font-semibold hover:bg-gray-100 transition"
             >
               Reset Tanggal
+            </button>
+
+            {/*Tombol untuk mendapatkan token admin (sementara)*/}
+            <button
+               onClick={async () => {
+               const user = auth.currentUser;
+                if (!user) {
+                   console.error("Belum login");
+                return;
+              }
+
+                const token = await user.getIdToken(true);
+                console.log("ADMIN_ID_TOKEN:", token);
+               }}
+              >
+             Get Admin Token
             </button>
 
             <button
